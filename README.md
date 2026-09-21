@@ -45,3 +45,11 @@ nub run dist
 ```
 
 This builds the production Next.js server, stages it for packaging, and runs `electron-builder` to produce an installer for your current OS in `dist/`. Pushing a `v*` tag (e.g. `git tag v0.1.0 && git push --tags`) runs the same thing on GitHub Actions for macOS, Windows, and Linux, and attaches the results to a GitHub Release automatically (see `.github/workflows/release.yml`).
+
+## Troubleshooting
+
+The installed app logs its startup sequence (bundled server path, port, load errors, tray icon load) to a file — if something doesn't launch right, that file has the details:
+
+- **Windows**: `%APPDATA%\Rhythm Map Search\logs\main.log`
+- **macOS**: `~/Library/Application Support/Rhythm Map Search/logs/main.log`
+- **Linux**: `~/.config/Rhythm Map Search/logs/main.log`

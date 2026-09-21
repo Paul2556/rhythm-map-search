@@ -61,6 +61,18 @@ function Checkbox({ label, checked, onChange }: { label: string; checked: boolea
   );
 }
 
+const MAC_LIBRARY_HINT = "e.g. ~/Library/Application Support/Quaver/Songs";
+
+/** Quaver's default Songs folder location differs per OS — shown as a hint, not enforced.
+ * Computed client-side only (in an effect, not at render time) to avoid a hydration
+ * mismatch between the server (no `navigator`) and the browser. */
+function detectQuaverLibraryHint(): string {
+  const ua = navigator.userAgent;
+  if (ua.includes("Windows")) return String.raw`e.g. %AppData%\Quaver\Songs`;
+  if (ua.includes("Linux") && !ua.includes("Android")) return "e.g. ~/.local/share/Quaver/Songs";
+  return MAC_LIBRARY_HINT;
+}
+
 function Section({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
   return (
     <section className="flex flex-col gap-3 rounded-lg border border-white/10 bg-white/[0.02] p-4">
@@ -80,6 +92,7 @@ export default function SettingsPage() {
   const [skinError, setSkinError] = useState<string | null>(null);
   const [skinNotice, setSkinNotice] = useState<string | null>(null);
   const [libraryPathInput, setLibraryPathInput] = useState("");
+  const [libraryPathHint, setLibraryPathHint] = useState(MAC_LIBRARY_HINT);
   const [libraryScanning, setLibraryScanning] = useState(false);
   const [libraryError, setLibraryError] = useState<string | null>(null);
   const [libraryNotice, setLibraryNotice] = useState<string | null>(null);
@@ -94,6 +107,7 @@ export default function SettingsPage() {
     const loaded = loadSettings();
     setSettings(loaded);
     setLibraryPathInput(loaded.quaverLibraryPath ?? "");
+    setLibraryPathHint(detectQuaverLibraryHint());
   }, []);
 
   useEffect(() => {
@@ -459,7 +473,7 @@ export default function SettingsPage() {
           <input
             value={libraryPathInput}
             onChange={(e) => setLibraryPathInput(e.target.value)}
-            placeholder="e.g. ~/Library/Application Support/Quaver/Songs"
+            placeholder={libraryPathHint}
             className="flex-1 rounded-md border border-white/15 bg-white/5 px-3 py-2 text-sm outline-none focus:border-white/40"
           />
           <button

@@ -16,11 +16,21 @@ export interface LibraryMapsetEntry {
   difficulties: LibraryDifficulty[];
 }
 
-/** Node's fs never expands `~` the way a shell would, so do it ourselves for paths typed into the UI. */
+/** Expands a leading `%VAR%` (the natural way to write a path on Windows, e.g. `%AppData%\Quaver\Songs`).
+ * Windows env var names are case-insensitive, so match case-insensitively against process.env. */
+function expandEnvVars(dir: string): string {
+  return dir.replace(/%([^%]+)%/g, (match, name: string) => {
+    const key = Object.keys(process.env).find((k) => k.toLowerCase() === name.toLowerCase());
+    return key ? (process.env[key] ?? match) : match;
+  });
+}
+
+/** Node's fs never expands `~` or `%VAR%` the way a shell would, so do it ourselves for paths typed into the UI. */
 export function expandHome(dir: string): string {
-  if (dir === "~") return os.homedir();
-  if (dir.startsWith("~/") || dir.startsWith("~\\")) return path.join(os.homedir(), dir.slice(2));
-  return dir;
+  const expanded = expandEnvVars(dir);
+  if (expanded === "~") return os.homedir();
+  if (expanded.startsWith("~/") || expanded.startsWith("~\\")) return path.join(os.homedir(), expanded.slice(2));
+  return expanded;
 }
 
 function collectQuaFiles(dir: string, depth: number, out: string[]) {

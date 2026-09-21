@@ -1,8 +1,9 @@
-const { app, BrowserWindow, screen, ipcMain, Menu } = require("electron");
+const { app, BrowserWindow, screen, ipcMain, Menu, Tray, nativeImage } = require("electron");
 const path = require("path");
 const net = require("net");
 const http = require("http");
 const { fork } = require("child_process");
+const { initLogger } = require("./logger");
 
 const DEV_URL = process.env.ELECTRON_APP_URL || "http://localhost:3001";
 let appUrl = DEV_URL;
@@ -19,6 +20,7 @@ const HOVER_POLL_MS = 120;
 const INITIAL_GRACE_MS = 1000;
 
 let win;
+let tray;
 let currentState = "icon";
 let hovering = true;
 let hoverPollTimer = null;
@@ -90,6 +92,7 @@ function waitForServer(url, timeoutMs = 20_000) {
 async function startProductionServer() {
   const port = await getFreePort();
   const serverPath = path.join(process.resourcesPath, "standalone", "server", "server.js");
+  console.log(`Starting bundled server: serverPath=${serverPath} port=${port}`);
 
   serverProcess = fork(serverPath, [], {
     env: {
@@ -104,9 +107,17 @@ async function startProductionServer() {
   });
   serverProcess.stdout?.on("data", (d) => console.log(`[server] ${d}`.trim()));
   serverProcess.stderr?.on("data", (d) => console.error(`[server] ${d}`.trim()));
+  // fork() failing to spawn at all (e.g. a bad path or missing Node binary) only
+  // surfaces via this event, not as a thrown exception — without a handler it's a
+  // silent no-op and startProductionServer just hangs until waitForServer times out.
+  serverProcess.on("error", (err) => console.error("Bundled server process failed to start:", err));
+  serverProcess.on("exit", (code, signal) => {
+    if (code !== 0 && code !== null) console.error(`Bundled server exited unexpectedly: code=${code} signal=${signal}`);
+  });
 
   const url = `http://127.0.0.1:${port}`;
   await waitForServer(url);
+  console.log(`Bundled server responding at ${url}`);
   return url;
 }
 
@@ -153,6 +164,10 @@ function createWindow() {
   // it was opened on — including full-screen Spaces, which are excluded by default.
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
 
+  win.webContents.on("did-fail-load", (_e, errorCode, errorDescription) => {
+    console.error(`Window failed to load ${appUrl}: ${errorCode} ${errorDescription}`);
+  });
+
   win.webContents.session.clearCache().then(() => {
     win.loadURL(appUrl, { extraHeaders: "pragma: no-cache\ncache-control: no-cache\n" });
   });
@@ -198,6 +213,44 @@ function startHoverPolling() {
   }, HOVER_POLL_MS);
 }
 
+function showWindow() {
+  if (!win) return;
+  hovering = false;
+  currentState = "icon";
+  setWindowState(getIconBounds(), { transparent: true });
+  win.show();
+}
+
+function hideWindow() {
+  win?.hide();
+}
+
+function toggleWindow() {
+  if (!win) return;
+  if (win.isVisible()) hideWindow();
+  else showWindow();
+}
+
+function createTray() {
+  const iconPath = path.join(__dirname, "icons", "trayIcon.png");
+  const icon = nativeImage.createFromPath(iconPath);
+  // createFromPath fails silently (returns an empty image) rather than throwing,
+  // so a bad path — e.g. a packaging config that didn't bundle electron/icons —
+  // would otherwise show up only as "the tray icon is invisible", with no error.
+  if (icon.isEmpty()) console.error(`Tray icon failed to load from ${iconPath}`);
+  tray = new Tray(icon);
+  tray.setToolTip("Rhythm Map Search");
+  tray.on("click", toggleWindow);
+  tray.on("right-click", () => {
+    const menu = Menu.buildFromTemplate([
+      { label: win?.isVisible() ? "Close" : "Open", click: toggleWindow },
+      { type: "separator" },
+      { label: "Quit", click: () => app.quit() },
+    ]);
+    tray.popUpContextMenu(menu);
+  });
+}
+
 ipcMain.handle("dock:icon", () => {
   currentState = "icon";
   setWindowState(getIconBounds(), { transparent: true });
@@ -212,6 +265,7 @@ ipcMain.handle("dock:full", () => {
 });
 
 app.whenReady().then(async () => {
+  initLogger();
   setAppMenu();
   if (app.isPackaged) {
     try {
@@ -223,6 +277,8 @@ app.whenReady().then(async () => {
     }
   }
   createWindow();
+  createTray();
+  console.log("App ready: window and tray created.");
 });
 
 app.on("window-all-closed", () => {
