@@ -2,15 +2,27 @@
 
 A little desktop widget for 4-key (4K) mania: search osu! and Quaver mapsets from one place, browse maps you've already downloaded in Quaver, and play a practice mode with real charts and audio. It lives as a small floating icon docked in the corner of your screen — hover it to expand.
 
-## Download
+## Install
 
-Grab the latest build for your OS from the [Releases page](https://github.com/Paul2556/rhythm-map-search/releases/latest).
+**Windows**: open PowerShell (Start menu, type "PowerShell") and paste:
 
-- **macOS**: download the `.dmg`, open it, and drag the app to Applications. The app isn't signed with an Apple Developer certificate, so Gatekeeper will call it "unidentified developer" the first time — right-click (or Control-click) the app and choose **Open** to bypass that once.
-- **Windows**: download the installer `.exe` and run it. SmartScreen may warn about an "unrecognized app" since it isn't signed — click **More info > Run anyway**.
-- **Linux**: download the `.AppImage`, `chmod +x` it, and run it.
+```powershell
+irm https://raw.githubusercontent.com/Paul2556/rhythm-map-search/main/install.ps1 | iex
+```
 
-Once it's open, hover the small icon docked in the corner of your screen to expand it.
+**macOS (Apple Silicon) / Linux**: open Terminal and paste:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Paul2556/rhythm-map-search/main/install.sh | sh
+```
+
+That's it. The widget pops open in the bottom-left corner of your screen. After that it sits there as a small icon; hover it to expand. No admin rights needed, and the one-liners skip the Windows SmartScreen and macOS "unidentified developer" prompts you'd get from a browser download.
+
+- It starts automatically when you log in (Windows/macOS). Turn that off from the tray icon's right-click menu.
+- Windows and Linux builds update themselves in the background. On macOS, rerun the command above to update.
+- If you have Quaver installed through Steam, your downloaded maps show up on the Maps page automatically.
+
+Prefer clicking? Download directly: [Windows installer](https://github.com/Paul2556/rhythm-map-search/releases/latest/download/RhythmMapSearch-Setup.exe) · [macOS](https://github.com/Paul2556/rhythm-map-search/releases/latest/download/RhythmMapSearch-mac-arm64.dmg) · [Linux AppImage](https://github.com/Paul2556/rhythm-map-search/releases/latest/download/RhythmMapSearch.AppImage). The app isn't code-signed, so from a browser download Windows asks you to click **More info > Run anyway**, and macOS needs a right-click > **Open** the first time.
 
 ### osu! search setup
 
@@ -35,6 +47,8 @@ Open [http://localhost:3000](http://localhost:3000) to see the search/maps/setti
 ```bash
 nub run dev:electron
 ```
+
+This starts `next dev` on port 3001 and opens Electron against it, on any OS.
 
 Without osu! credentials configured (via `.env.local`, copied from `.env.example`, or the in-app Settings), osu! search shows an error but Quaver results still work.
 

@@ -1,6 +1,6 @@
 {
   "name": "rhythm-map-search",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "main": "electron/main.js",
   "scripts": {
@@ -9,16 +9,12 @@
     "start": "next start",
     "lint": "eslint",
     "electron": "electron .",
-    "dev:electron": "concurrently -k \"npm:dev\" \"wait-on http://localhost:3001 && npm:electron\"",
+    "dev:electron": "concurrently -k \"next dev -p 3001\" \"wait-on http://localhost:3001 && electron .\"",
     "prepare:standalone": "node scripts/prepare-standalone.mjs",
     "dist": "next build && node scripts/prepare-standalone.mjs && electron-builder"
   },
   "dependencies": {
-    "adm-zip": "^0.5.16",
-    "next": "16.3.5",
-    "react": "19.2.8",
-    "react-dom": "19.2.8",
-    "yaml": "^2.8.1"
+    "electron-updater": "^6.8.11"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
@@ -26,26 +22,38 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "adm-zip": "^0.5.16",
     "concurrently": "^9",
     "electron": "^38",
     "electron-builder": "^26",
     "eslint": "^9",
     "eslint-config-next": "16.3.5",
+    "next": "16.3.5",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
     "tailwindcss": "^4",
     "typescript": "^5",
-    "wait-on": "^8"
+    "wait-on": "^8",
+    "yaml": "^2.8.1"
   },
   "build": {
     "appId": "com.rhythmmapsearch.app",
     "productName": "Rhythm Map Search",
     "asar": false,
+    "protocols": [
+      {
+        "name": "Rhythm Map Search",
+        "schemes": [
+          "rhythmmapsearch"
+        ]
+      }
+    ],
     "directories": {
       "output": "dist"
     },
     "files": [
       "electron/**/*",
-      "package.json",
-      "!node_modules/**/*"
+      "package.json"
     ],
     "extraResources": [
       {
@@ -53,23 +61,53 @@
         "to": "standalone"
       }
     ],
+    "publish": {
+      "provider": "github",
+      "owner": "Paul2556",
+      "repo": "rhythm-map-search"
+    },
     "mac": {
       "target": [
         "dmg",
         "zip"
       ],
-      "category": "public.app-category.games"
+      "category": "public.app-category.games",
+      "icon": "electron/icons/appIcon.png",
+      "artifactName": "RhythmMapSearch-mac-${arch}.${ext}"
     },
     "win": {
       "target": [
-        "nsis"
-      ]
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "electron/icons/appIcon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Rhythm Map Search",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "RhythmMapSearch-Setup.${ext}"
     },
     "linux": {
       "target": [
         "AppImage"
       ],
-      "category": "Game"
+      "category": "Game",
+      "icon": "electron/icons/appIcon.png",
+      "artifactName": "RhythmMapSearch.${ext}"
     }
+  },
+  "description": "A floating desktop widget for searching and practicing 4K osu!mania and Quaver maps.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Paul2556/rhythm-map-search.git"
   }
 }

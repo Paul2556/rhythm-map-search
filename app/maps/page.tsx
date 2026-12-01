@@ -4,9 +4,9 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import type { MapSource, UnifiedMapset } from "@/lib/rhythm";
-import { loadSettings, type SourceFilter } from "@/lib/settings";
+import { loadSettings, resolveQuaverLibraryPath, type SourceFilter } from "@/lib/settings";
 import type { LibraryMapsetEntry } from "@/lib/game/quaverLibrary";
-import type { MapManifest } from "@/lib/game/mapTypes";
+import type { MapSummary } from "@/lib/game/mapTypes";
 
 const STATUS_STYLES: Record<string, string> = {
   ranked: "bg-emerald-500/15 text-emerald-400",
@@ -122,7 +122,7 @@ function DownloadedTab() {
 
       try {
         const res = await fetch("/api/maps/downloaded");
-        const data = (await res.json()) as { maps: MapManifest[] };
+        const data = (await res.json()) as { maps: MapSummary[] };
         for (const m of data.maps) {
           addItem(`${m.title}::${m.artist}`, m.title, m.artist, {
             label: "Downloaded",
@@ -133,7 +133,7 @@ function DownloadedTab() {
         // Downloaded-cache listing is best-effort; a failure here shouldn't block the library list below.
       }
 
-      const libraryPath = loadSettings().quaverLibraryPath;
+      const libraryPath = await resolveQuaverLibraryPath();
       if (libraryPath) {
         try {
           const res = await fetch(`/api/library/quaver?dir=${encodeURIComponent(libraryPath)}`);

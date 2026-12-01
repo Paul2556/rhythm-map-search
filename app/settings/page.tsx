@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import {
   loadSettings,
+  resolveQuaverLibraryPath,
   saveSettings,
   type AppSettings,
   type GameSettings,
@@ -61,15 +62,15 @@ function Checkbox({ label, checked, onChange }: { label: string; checked: boolea
   );
 }
 
-const MAC_LIBRARY_HINT = "e.g. ~/Library/Application Support/Quaver/Songs";
+const MAC_LIBRARY_HINT = "e.g. ~/Library/Application Support/Steam/steamapps/common/Quaver/Songs";
 
-/** Quaver's default Songs folder location differs per OS — shown as a hint, not enforced.
- * Computed client-side only (in an effect, not at render time) to avoid a hydration
+/** Quaver keeps Songs inside its game folder, which on Steam is steamapps/common/Quaver — shown as a
+ * hint, not enforced. Computed client-side only (in an effect, not at render time) to avoid a hydration
  * mismatch between the server (no `navigator`) and the browser. */
 function detectQuaverLibraryHint(): string {
   const ua = navigator.userAgent;
-  if (ua.includes("Windows")) return String.raw`e.g. %AppData%\Quaver\Songs`;
-  if (ua.includes("Linux") && !ua.includes("Android")) return "e.g. ~/.local/share/Quaver/Songs";
+  if (ua.includes("Windows")) return String.raw`e.g. C:\Program Files (x86)\Steam\steamapps\common\Quaver\Songs`;
+  if (ua.includes("Linux") && !ua.includes("Android")) return "e.g. ~/.local/share/Steam/steamapps/common/Quaver/Songs";
   return MAC_LIBRARY_HINT;
 }
 
@@ -102,12 +103,26 @@ export default function SettingsPage() {
   const [osuSaving, setOsuSaving] = useState(false);
   const [osuNotice, setOsuNotice] = useState<string | null>(null);
   const [osuError, setOsuError] = useState<string | null>(null);
+  const [canRestartDevServer, setCanRestartDevServer] = useState(false);
+  const [devServerRestarting, setDevServerRestarting] = useState(false);
+  const [devServerError, setDevServerError] = useState<string | null>(null);
 
   useEffect(() => {
     const loaded = loadSettings();
     setSettings(loaded);
     setLibraryPathInput(loaded.quaverLibraryPath ?? "");
     setLibraryPathHint(detectQuaverLibraryHint());
+    if (!loaded.quaverLibraryPath) {
+      resolveQuaverLibraryPath().then((dir) => {
+        if (!dir) return;
+        setLibraryPathInput(dir);
+        setLibraryNotice("Found your Quaver install. Its maps already show on the Maps page; click Save & Scan to pin this folder.");
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    window.electronAPI?.isDev().then(setCanRestartDevServer);
   }, []);
 
   useEffect(() => {
@@ -223,6 +238,18 @@ export default function SettingsPage() {
       setLibraryError(err instanceof Error ? err.message : "Scan failed.");
     } finally {
       setLibraryScanning(false);
+    }
+  }
+
+  // On success the main process reloads the window, so there's no success state to show.
+  async function restartDevServer() {
+    setDevServerRestarting(true);
+    setDevServerError(null);
+    try {
+      await window.electronAPI?.restartDevServer();
+    } catch (err) {
+      setDevServerError(err instanceof Error ? err.message : "Couldn't restart the dev server");
+      setDevServerRestarting(false);
     }
   }
 
@@ -487,6 +514,24 @@ export default function SettingsPage() {
         {libraryError && <p className="text-xs text-red-400">{libraryError}</p>}
         {libraryNotice && <p className="text-xs text-zinc-400">{libraryNotice}</p>}
       </Section>
+
+      {canRestartDevServer && (
+        <Section
+          title="Developer"
+          description="Restart the local Next.js dev server and reload the app. Use this when hot reload gets stuck or throws errors that a normal refresh doesn't clear."
+        >
+          <div>
+            <button
+              onClick={restartDevServer}
+              disabled={devServerRestarting}
+              className="rounded-md bg-white px-4 py-2 text-sm font-medium text-black disabled:opacity-50"
+            >
+              {devServerRestarting ? "Restarting…" : "Restart dev server"}
+            </button>
+          </div>
+          {devServerError && <p className="text-xs text-red-400">{devServerError}</p>}
+        </Section>
+      )}
     </main>
   );
 }

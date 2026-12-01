@@ -7,9 +7,9 @@ set -e
 
 # launchd's default PATH is just /usr/bin:/bin:/usr/sbin:/sbin — it doesn't know
 # about Node installed at ~/.hermes/node, which the electron CLI wrapper execs.
-export PATH="/Users/paul/.hermes/node/bin:$PATH"
+export PATH="$HOME/.hermes/node/bin:$PATH"
 
-PROJECT_DIR="/Users/paul/Personal/Sandbox/Corner qw[]/rhythm-map-search"
+PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$PROJECT_DIR"
 
 if ! lsof -iTCP:3001 -sTCP:LISTEN -n -P >/dev/null 2>&1; then
@@ -31,4 +31,4 @@ fi
 # exec (not background + exit) so launchd tracks Electron itself as the job's
 # process — a backgrounded `&` child gets reaped once this script exits under
 # launchd, even though the same pattern survives fine in an interactive shell.
-exec env -u ELECTRON_RUN_AS_NODE ./node_modules/.bin/electron . > /tmp/rhythm-map-search-electron.log 2>&1
+exec env -u ELECTRON_RUN_AS_NODE ./node_modules/.bin/electron . "$@" > /tmp/rhythm-map-search-electron.log 2>&1

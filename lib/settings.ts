@@ -76,3 +76,19 @@ export function loadSettings(): AppSettings {
 export function saveSettings(settings: AppSettings) {
   window.localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
 }
+
+/**
+ * The Quaver library folder to scan: the saved one, or — until the user picks one — the Songs folder of a
+ * Steam Quaver install found on this machine. Not saved here, so a later Steam library move is still found.
+ */
+export async function resolveQuaverLibraryPath(): Promise<string | null> {
+  const saved = loadSettings().quaverLibraryPath;
+  if (saved) return saved;
+  try {
+    const res = await fetch("/api/library/quaver/detect");
+    const data = (await res.json()) as { dir: string | null };
+    return data.dir;
+  } catch {
+    return null;
+  }
+}
