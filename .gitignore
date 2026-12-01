@@ -41,3 +41,8 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Added by Kit
+# show-me-your-work decision logs are working artifacts; commit one deliberately with `git add -f`
+decisions.tsv
+.audit/

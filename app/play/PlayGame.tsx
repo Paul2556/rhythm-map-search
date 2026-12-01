@@ -5,11 +5,16 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { generateDemoChart, type Chart, type ChartNote } from "@/lib/game/chart";
 import { GameAudio } from "@/lib/game/audio";
 import {
+  calculateAccuracy,
+  calculateSummedScore,
   classify,
+  classifyRelease,
   emptyJudgeCounts,
   JUDGEMENT_COLOR,
-  JUDGEMENT_WEIGHT,
+  JUDGEMENT_SCORE_WEIGHT,
+  MAX_MULTIPLIER_COUNT,
   MISS_WINDOW_MS,
+  MULTIPLIER_COUNT_TO_INCREASE_INDEX,
   type Judgement,
 } from "@/lib/game/judgement";
 import { loadSettings, type GameSettings } from "@/lib/settings";
@@ -50,7 +55,11 @@ export function PlayGame() {
   const rafRef = useRef(0);
   const laneCursorRef = useRef([0, 0, 0, 0]);
   const laneNotesRef = useRef<ChartNote[][]>([[], [], [], []]);
+  const heldNoteRef = useRef<(ChartNote | null)[]>([null, null, null, null]);
   const comboRef = useRef(0);
+  const multiplierCountRef = useRef(0);
+  const scoreCountRef = useRef(0);
+  const summedScoreRef = useRef(1);
   const pressedLanesRef = useRef([false, false, false, false]);
   const flashRef = useRef([0, 0, 0, 0]);
   const popupIdRef = useRef(0);
@@ -107,7 +116,7 @@ export function PlayGame() {
       ? {
           bpm: manifest.bpm,
           lengthMs: manifest.lengthMs,
-          notes: manifest.notes.map((n) => ({ time: n.time, lane: n.lane, judged: false })),
+          notes: manifest.notes.map((n) => ({ time: n.time, lane: n.lane, judged: false, endTime: n.endTime })),
         }
       : generateDemoChart();
 
@@ -115,10 +124,17 @@ export function PlayGame() {
     laneNotesRef.current = [[], [], [], []];
     for (const note of chart.notes) {
       note.judged = false;
+      note.held = false;
       laneNotesRef.current[note.lane].push(note);
     }
     laneCursorRef.current = [0, 0, 0, 0];
+    heldNoteRef.current = [null, null, null, null];
     comboRef.current = 0;
+    multiplierCountRef.current = 0;
+    scoreCountRef.current = 0;
+    // Long notes count as two judgements (head + tail), same as Quaver's HitObjectInfo.JudgementCount.
+    const totalJudgements = chart.notes.reduce((sum, n) => sum + (n.endTime !== undefined ? 2 : 1), 0);
+    summedScoreRef.current = calculateSummedScore(totalJudgements);
     setScore(0);
     setCombo(0);
     setMaxCombo(0);
@@ -151,15 +167,30 @@ export function PlayGame() {
   }
 
   function applyJudgement(judgement: Judgement) {
-    const weight = JUDGEMENT_WEIGHT[judgement];
-    comboRef.current = judgement === "miss" ? 0 : comboRef.current + 1;
+    // Mirrors Quaver.API's ScoreProcessorKeys.CalculateScore(): a combo multiplier index
+    // (0-15) ramps up every 10 hits and adds directly to each judgement's score weight.
+    if (judgement !== "miss") {
+      multiplierCountRef.current += judgement === "good" ? -MULTIPLIER_COUNT_TO_INCREASE_INDEX : 1;
+      comboRef.current += 1;
+    } else {
+      multiplierCountRef.current -= MULTIPLIER_COUNT_TO_INCREASE_INDEX * 2;
+      comboRef.current = 0;
+    }
+    multiplierCountRef.current = Math.max(0, Math.min(MAX_MULTIPLIER_COUNT, multiplierCountRef.current));
 
-    setScore((s) => s + weight * 10);
+    const multiplierIndex = Math.floor(multiplierCountRef.current / MULTIPLIER_COUNT_TO_INCREASE_INDEX);
+    scoreCountRef.current += JUDGEMENT_SCORE_WEIGHT[judgement] + multiplierIndex * MULTIPLIER_COUNT_TO_INCREASE_INDEX;
+
+    setScore(Math.round(1_000_000 * (scoreCountRef.current / summedScoreRef.current)));
     setCombo(comboRef.current);
     setMaxCombo((m) => Math.max(m, comboRef.current));
     setJudgeCounts((c) => ({ ...c, [judgement]: c[judgement] + 1 }));
     popupIdRef.current += 1;
     setPopup({ judgement, id: popupIdRef.current });
+  }
+
+  function playHitSound() {
+    audioRef.current?.playHitSound(((settings?.hitSoundVolume ?? 0) / 100) * ((settings?.masterVolume ?? 0) / 100));
   }
 
   function judgeLane(lane: number, elapsed: number) {
@@ -174,11 +205,41 @@ export function PlayGame() {
 
     note.judged = true;
     laneCursorRef.current[lane] += 1;
-    applyJudgement(classify(delta));
+    const judgement = classify(delta);
+    applyJudgement(judgement);
     errorTicksRef.current.push({ delta, at: performance.now() });
 
     if (settings?.hitLighting) flashRef.current[lane] = performance.now();
-    audioRef.current?.playHitSound(((settings?.hitSoundVolume ?? 0) / 100) * ((settings?.masterVolume ?? 0) / 100));
+    playHitSound();
+
+    if (note.endTime === undefined) return;
+
+    // Mirrors InputManagerKeys.HandleKeyPress: badly timing the head of a long note
+    // (landing in the outer Miss band) kills it outright and costs a second Miss —
+    // the tail is never judged. Otherwise the note starts holding, awaiting a release.
+    if (judgement === "miss") {
+      applyJudgement("miss");
+      return;
+    }
+
+    note.held = true;
+    heldNoteRef.current[lane] = note;
+  }
+
+  function judgeRelease(lane: number, elapsed: number) {
+    const note = heldNoteRef.current[lane];
+    if (!note) return;
+
+    heldNoteRef.current[lane] = null;
+    note.held = false;
+
+    const delta = elapsed - note.endTime!;
+    const judgement = classifyRelease(delta);
+    applyJudgement(judgement);
+    errorTicksRef.current.push({ delta, at: performance.now() });
+
+    if (settings?.hitLighting) flashRef.current[lane] = performance.now();
+    playHitSound();
   }
 
   function autoMiss(elapsed: number) {
@@ -188,6 +249,8 @@ export function PlayGame() {
       while (idx < notes.length && !notes[idx].judged && notes[idx].time < elapsed - MISS_WINDOW_MS) {
         notes[idx].judged = true;
         applyJudgement("miss");
+        // Unpressed long notes lose both judgement slots (head + tail), same as a mistimed press.
+        if (notes[idx].endTime !== undefined) applyJudgement("miss");
         idx += 1;
       }
       laneCursorRef.current[lane] = idx;
@@ -219,37 +282,62 @@ export function PlayGame() {
     }
 
     const circleRadius = laneWidth * 0.38;
+    const noteHeight = 20;
+
+    // Shared by taps and long-note heads/tails so both follow the chosen note shape.
+    function drawNoteHead(lane: number, y: number) {
+      if (settings!.noteShape === "circle") {
+        const cx = lane * laneWidth + laneWidth / 2;
+        ctx!.beginPath();
+        ctx!.arc(cx, y, circleRadius, 0, Math.PI * 2);
+        ctx!.fillStyle = laneColors[lane];
+        ctx!.fill();
+        ctx!.beginPath();
+        ctx!.arc(cx, y, circleRadius * 0.55, 0, Math.PI * 2);
+        ctx!.strokeStyle = "rgba(255,255,255,0.55)";
+        ctx!.lineWidth = 2;
+        ctx!.stroke();
+      } else {
+        const x = lane * laneWidth + 6;
+        const w = laneWidth - 12;
+        ctx!.fillStyle = laneColors[lane];
+        ctx!.beginPath();
+        ctx!.roundRect(x, y - noteHeight / 2, w, noteHeight, 6);
+        ctx!.fill();
+        ctx!.fillStyle = "rgba(255,255,255,0.55)";
+        ctx!.fillRect(x + 4, y - noteHeight / 2 + 3, w - 8, 3);
+      }
+    }
 
     const chart = chartRef.current;
     if (chart) {
-      const noteHeight = 20;
+      const margin = noteHeight + circleRadius;
       for (const note of chart.notes) {
-        if (note.judged) continue;
+        if (note.judged && !note.held) continue;
         const timeToHit = note.time - elapsed;
-        const y = direction === "down" ? hitLineY - timeToHit * pixelsPerMs : hitLineY + timeToHit * pixelsPerMs;
-        if (y < -noteHeight - circleRadius || y > height + noteHeight + circleRadius) continue;
+        // While held, anchor the head to the receptor so the body visibly shrinks as it's played out.
+        const y = note.held ? hitLineY : direction === "down" ? hitLineY - timeToHit * pixelsPerMs : hitLineY + timeToHit * pixelsPerMs;
 
-        if (settings.noteShape === "circle") {
-          const cx = note.lane * laneWidth + laneWidth / 2;
-          ctx.beginPath();
-          ctx.arc(cx, y, circleRadius, 0, Math.PI * 2);
-          ctx.fillStyle = laneColors[note.lane];
-          ctx.fill();
-          ctx.beginPath();
-          ctx.arc(cx, y, circleRadius * 0.55, 0, Math.PI * 2);
-          ctx.strokeStyle = "rgba(255,255,255,0.55)";
-          ctx.lineWidth = 2;
-          ctx.stroke();
-        } else {
-          const x = note.lane * laneWidth + 6;
-          const w = laneWidth - 12;
-          ctx.fillStyle = laneColors[note.lane];
-          ctx.beginPath();
-          ctx.roundRect(x, y - noteHeight / 2, w, noteHeight, 6);
-          ctx.fill();
-          ctx.fillStyle = "rgba(255,255,255,0.55)";
-          ctx.fillRect(x + 4, y - noteHeight / 2 + 3, w - 8, 3);
+        if (note.endTime === undefined) {
+          if (y < -margin || y > height + margin) continue;
+          drawNoteHead(note.lane, y);
+          continue;
         }
+
+        const tailTimeToHit = note.endTime - elapsed;
+        const yTail = direction === "down" ? hitLineY - tailTimeToHit * pixelsPerMs : hitLineY + tailTimeToHit * pixelsPerMs;
+        const top = Math.min(y, yTail);
+        const bottom = Math.max(y, yTail);
+        if (bottom < -margin || top > height + margin) continue;
+
+        // Body spans head to tail at the same width as the head, in a dimmer lane color.
+        const bodyWidth = settings.noteShape === "circle" ? circleRadius * 2 : laneWidth - 12;
+        const bodyX = note.lane * laneWidth + (laneWidth - bodyWidth) / 2;
+        ctx.fillStyle = `${laneColors[note.lane]}88`;
+        ctx.fillRect(bodyX, top, bodyWidth, bottom - top);
+
+        drawNoteHead(note.lane, yTail);
+        drawNoteHead(note.lane, y);
       }
     }
 
@@ -345,7 +433,7 @@ export function PlayGame() {
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (phase !== "playing" || !settings) return;
+      if (phase !== "playing" || !settings || e.repeat) return;
       const lane = settings.keyBindings.indexOf(e.key.toLowerCase());
       if (lane === -1) return;
       pressedLanesRef.current[lane] = true;
@@ -354,7 +442,9 @@ export function PlayGame() {
     function onKeyUp(e: KeyboardEvent) {
       if (!settings) return;
       const lane = settings.keyBindings.indexOf(e.key.toLowerCase());
-      if (lane !== -1) pressedLanesRef.current[lane] = false;
+      if (lane === -1) return;
+      pressedLanesRef.current[lane] = false;
+      if (phase === "playing") judgeRelease(lane, elapsedMs() + settings.audioOffsetMs);
     }
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
@@ -365,8 +455,7 @@ export function PlayGame() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, settings, manifest]);
 
-  const totalNotes = Object.values(judgeCounts).reduce((a, b) => a + b, 0);
-  const accuracy = totalNotes === 0 ? 100 : (Object.entries(judgeCounts).reduce((sum, [j, count]) => sum + JUDGEMENT_WEIGHT[j as Judgement] * count, 0) / (totalNotes * 100)) * 100;
+  const accuracy = calculateAccuracy(judgeCounts);
 
   if (!settings) return null;
 

@@ -11,7 +11,8 @@ const BG_STYLE = { background: "var(--background)" };
  * (electron/main.js polls screen.getCursorScreenPoint() against the real window
  * bounds) and collapses back to the icon there, since only main can resize the
  * window. This component just mirrors that into a fade and, once collapsed,
- * navigates back to "/" to match.
+ * navigates back to "/" to match. It also handles main expanding the window on
+ * its own (e.g. a Raycast trigger), which skips the DockBar button entirely.
  */
 export function HoverFade({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -22,8 +23,16 @@ export function HoverFade({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (typeof window === "undefined" || !window.electronAPI) return;
     setIsElectron(true);
-    return window.electronAPI.onHoverChange((hovering) => setVisible(hovering));
-  }, []);
+    const offHover = window.electronAPI.onHoverChange((hovering) => setVisible(hovering));
+    const offOpen = window.electronAPI.onOpen(() => {
+      setVisible(true);
+      router.push("/play?mini=1");
+    });
+    return () => {
+      offHover();
+      offOpen();
+    };
+  }, [router]);
 
   useEffect(() => {
     if (!isElectron || visible || pathname === "/") return;

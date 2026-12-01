@@ -2,6 +2,10 @@ export interface ChartNote {
   time: number;
   lane: number;
   judged: boolean;
+  /** Present for long notes — the release time. Absent for regular taps. */
+  endTime?: number;
+  /** Runtime state: true once the LN head has been hit and it's awaiting a release. */
+  held?: boolean;
 }
 
 export interface Chart {
@@ -33,6 +37,7 @@ export function generateDemoChart(bpm = 140, bars = 32): Chart {
 
   const notes: ChartNote[] = [];
   let lastLane = -1;
+  const laneBusyUntilStep = [0, 0, 0, 0];
 
   for (let step = 0; step < totalSteps; step++) {
     const isDownbeat = step % 2 === 0;
@@ -40,16 +45,27 @@ export function generateDemoChart(bpm = 140, bars = 32): Chart {
     if (rand() > density) continue;
 
     let lane = Math.floor(rand() * 4);
-    if (lane === lastLane) lane = (lane + 1 + Math.floor(rand() * 2)) % 4;
+    if (lane === lastLane || step < laneBusyUntilStep[lane]) lane = (lane + 1 + Math.floor(rand() * 2)) % 4;
+    if (step < laneBusyUntilStep[lane]) continue;
     lastLane = lane;
 
     const time = LEAD_IN_MS + step * stepMs;
+
+    // Occasionally place a long note spanning 2-4 steps instead of a tap.
+    if (isDownbeat && rand() > 0.8) {
+      const holdSteps = 2 + Math.floor(rand() * 3);
+      const endTime = LEAD_IN_MS + (step + holdSteps) * stepMs;
+      notes.push({ time, lane, judged: false, endTime });
+      laneBusyUntilStep[lane] = step + holdSteps + 1;
+      continue;
+    }
+
     notes.push({ time, lane, judged: false });
 
     if (rand() > 0.85) {
       let lane2 = Math.floor(rand() * 4);
-      if (lane2 === lane) lane2 = (lane2 + 1) % 4;
-      notes.push({ time, lane: lane2, judged: false });
+      if (lane2 === lane || step < laneBusyUntilStep[lane2]) lane2 = (lane2 + 1) % 4;
+      if (step >= laneBusyUntilStep[lane2]) notes.push({ time, lane: lane2, judged: false });
     }
   }
 
